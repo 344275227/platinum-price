@@ -11,6 +11,9 @@ permissions:
   pages: write
   id-token: write
 
+env:
+  TZ: Asia/Shanghai
+
 concurrency:
   group: platinum-daily
   cancel-in-progress: false

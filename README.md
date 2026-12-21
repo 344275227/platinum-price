@@ -38,23 +38,29 @@ python platinum_scraper.py --data-dir "D:/铂金价格监测"
 
 可选参数：`--rebuild` 不联网只用已有 CSV 重新生成导出文件；`--pages` 额外生成 `index.html`。
 
-## 云端部署（电脑关机也能每天 16:30 抓取）
+## 云端部署（已上线）
 
-GitHub Actions 的 cron 用 UTC 时间，`30 8 * * *` 即北京时间 16:30。本机已初始化好 git 仓库并完成首次提交，只需三步：
+- GitHub 仓库：<https://github.com/344275227/platinum-price>
+- 线上看板（GitHub Pages，已开启）：<https://344275227.github.io/platinum-price/>
+- 工作流：`.github/workflows/daily.yml`，cron `30 8 * * *`（UTC）= 北京时间每天 16:30；`TZ=Asia/Shanghai` 保证「记录时间」为北京时间。
+
+流程已是运行状态：每天 16:30 自动抓取 → 提交数据回仓库 → 自动重新发布看板。云端提交使用仓库自带的 `GITHUB_TOKEN`（`contents: write` + `pages: write`），**不需要**在仓库里配置任何个人令牌。
+
+### 想在别人的账号下复刻
 
 1. 在 GitHub 新建一个 **公开** 仓库（例如 `platinum-price`），不要勾选任何初始化文件。
-2. 在本目录执行（把地址换成你自己的仓库）：
+2. 在本目录执行（把地址换成对方自己的仓库）：
 
    ```bash
    cd /d D:\铂金价格监测
-   git remote add origin https://github.com/<你的用户名>/platinum-price.git
+   git remote add origin https://github.com/<用户名>/platinum-price.git
    git push -u origin main
    ```
 
-3. 打开仓库 **Settings → Pages → Build and deployment**，把 Source 选成 **GitHub Actions**。
+3. 打开仓库 **Settings → Pages → Build and deployment**，把 Source 选成 **GitHub Actions**（或在 API 里 `POST /repos/<owner>/<repo>/pages` `{"build_type":"workflow"}`）。
 4. 打开仓库 **Actions** 页，点一次「铂金价格每日抓取」→ **Run workflow** 立即验证；之后每天 16:30 自动运行。
 
-完成后的看板地址：`https://<你的用户名>.github.io/platinum-price/`（手机也能打开）。
+完成后的看板地址：`https://<用户名>.github.io/platinum-price/`（手机也能打开）。
 
 说明：
 
