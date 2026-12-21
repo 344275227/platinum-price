@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>铂金 99.95% 价格看板</title>
+<style>
+:root{
+  --ink:#16283f; --muted:#6b7a90; --line:#e3eaf2; --bg:#f3f6fa; --card:#ffffff;
+  --accent:#1f4e79; --accent2:#2d6aa3; --up:#c0392b; --down:#1e8449;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Segoe UI",system-ui,-apple-system,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+main{max-width:1100px;margin:0 auto;padding:30px 20px 46px}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.eyebrow{margin:0;font-size:12px;letter-spacing:1.6px;font-weight:700;color:var(--accent)}
+h1{margin:6px 0 8px;font-size:27px;letter-spacing:.5px;line-height:1.25}
+.sub{margin:0;font-size:13px;color:var(--muted)}
+.pill{align-self:center;background:#e6eff9;color:var(--accent);border-radius:999px;padding:7px 15px;font-size:13px;font-weight:600;white-space:nowrap}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:0 1px 2px rgba(22,40,63,.04)}
+.card .label{font-size:12.5px;color:var(--muted);letter-spacing:.4px}
+.card .value{margin-top:6px;font-size:30px;font-weight:700;letter-spacing:-.5px;line-height:1.15;font-variant-numeric:tabular-nums}
+.card .value small{font-size:13px;font-weight:500;color:var(--muted);margin-left:5px;letter-spacing:0}
+.card .note{margin-top:7px;font-size:12px;color:var(--muted)}
+.card.main{background:linear-gradient(135deg,var(--accent),var(--accent2));border:none;color:#fff;box-shadow:0 6px 18px rgba(31,78,121,.22)}
+.card.main .label{color:rgba(255,255,255,.80)}
+.card.main .value small{color:rgba(255,255,255,.80)}
+.delta{display:inline-block;margin-top:9px;padding:2px 10px;border-radius:999px;font-size:12.5px;font-weight:700;background:rgba(255,255,255,.18);color:#fff}
+.delta.up{background:#c0392b;color:#fff}
+.delta.down{background:#1e8449;color:#fff}
+.delta.flat{background:rgba(255,255,255,.22);color:#fff}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px 14px;margin-bottom:18px;box-shadow:0 1px 2px rgba(22,40,63,.04)}
+.panel h2{margin:0 0 4px;font-size:16px;letter-spacing:.3px}
+.panel .hint{margin:0 0 8px;font-size:12px;color:var(--muted)}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:2px}
+.panel-head h2{margin:0}
+.seg{display:inline-flex;background:#eef3f9;border-radius:10px;padding:3px;gap:2px}
+.seg-btn{border:0;background:transparent;font:inherit;font-size:12.5px;font-weight:600;color:#5a6b80;padding:6px 13px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.seg-btn:hover{color:var(--accent)}
+.seg-btn.active{background:#fff;color:var(--accent);box-shadow:0 1px 3px rgba(22,40,63,.14)}
+.chart{padding:2px 0 0}
+.chart svg{display:block;width:100%;height:auto}
+.chart-view[hidden]{display:none}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:4px}
+.btn{appearance:none;border:1px solid #c9d6e6;background:#fff;color:var(--accent);font:inherit;font-size:13px;font-weight:600;padding:9px 15px;border-radius:10px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;line-height:1.2;white-space:nowrap}
+.btn:hover{background:#f2f7fd;border-color:#9db9d8}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#173e62;border-color:#173e62}
+.range{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.range label,.range .sep{font-size:12.5px;color:var(--muted)}
+.range input[type=date]{font:inherit;font-size:13px;padding:7px 9px;border:1px solid #c9d6e6;border-radius:9px;color:var(--ink);background:#fff}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums;min-width:640px}
+th{padding:10px 12px;text-align:right;background:#f5f8fc;color:#44566c;font-weight:600;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td{padding:9px 12px;text-align:right;border-bottom:1px solid #eef2f7;white-space:nowrap}
+tbody tr:last-child td{border-bottom:none}
+tbody tr.latest td{background:#f2f8ff;font-weight:600}
+tbody tr.latest td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+tbody tr.old td{color:#7b8899}
+td.up{color:var(--up);font-weight:700}
+td.down{color:var(--down);font-weight:700}
+td.flat{color:var(--muted)}
+td strong{color:var(--accent)}
+footer{padding:2px 4px}
+footer p{margin:5px 0;font-size:12px;line-height:1.8;color:var(--muted)}
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,12px);background:#16283f;color:#fff;font-size:13px;padding:9px 16px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .22s,transform .22s;z-index:9;box-shadow:0 6px 20px rgba(22,40,63,.25);white-space:nowrap}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@media (max-width:640px){
+  main{padding:20px 14px 34px}
+  h1{font-size:22px}
+  .card .value{font-size:26px}
+  .panel{padding:14px 12px 10px}
+  .range{margin-left:0}
+  .toolbar .btn{flex:1 1 auto;justify-content:center}
+}
+@media print{body{background:#fff}.card,.panel{box-shadow:none}.toolbar,.seg{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <p class="eyebrow">金属资讯网 · 首页贵金属报价</p>
+    <h1>铂金 99.95% 价格看板</h1>
+    <p class="sub">最新数据日期 2026-12-21 ｜ 单位：元/克 ｜ 页面生成于 2026-12-21 19:07</p>
+  </div>
+  <span class="pill">累计 1 条记录</span>
+</header>
+<section class="cards">
+  <div class="card main">
+    <div class="label">当日综合价</div>
+    <div class="value">332.00<small>元/克</small></div>
+    <span class="delta up">较前日 ▲ +3</span>
+  </div>
+  <div class="card">
+    <div class="label">当日最低</div>
+    <div class="value">330.00<small>元/克</small></div>
+    <div class="note">当日报价区间下沿</div>
+  </div>
+  <div class="card">
+    <div class="label">当日最高</div>
+    <div class="value">334.00<small>元/克</small></div>
+    <div class="note">当日报价区间上沿</div>
+  </div>
+  <div class="card">
+    <div class="label">累计记录</div>
+    <div class="value">1<small>条</small></div>
+    <div class="note">自 2026-12-21 起逐日累积</div>
+  </div>
+</section>
+<section class="panel">
+  <div class="panel-head">
+    <h2>当日综合价走势</h2>
+    <div class="seg" role="group" aria-label="趋势图时间范围"><button type="button" class="seg-btn" data-window="7" aria-pressed="false">近 7 天</button><button type="button" class="seg-btn" data-window="15" aria-pressed="false">近 15 天</button><button type="button" class="seg-btn active" data-window="30" aria-pressed="true">近 30 天</button></div>
+  </div>
+  <p class="hint" id="winInfo">当前展示：近 30 天 · 1 条记录（2026-12-21 至 2026-12-21）</p>
+  <p class="hint">横轴：日期 ｜ 纵轴：当日综合价（元/克） ｜ 浅蓝竖条：当日最低价–最高价区间 ｜ 趋势图最多展示最近 30 天，更早记录见下方表格与 Excel</p>
+  <div class="chart">
+<div class="chart-view" data-window="7" data-count="1" data-range="2026-12-21 至 2026-12-21" hidden>
+<svg viewBox="0 0 1000 410" width="100%" preserveAspectRatio="xMidYMid meet" font-family="'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','WenQuanYi Micro Hei',sans-serif" role="img" aria-label="铂金 99.95% 当日综合价走势图" xmlns="http://www.w3.org/2000/svg">
+<line x1="78" y1="296.6" x2="952" y2="296.6" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="300.6" text-anchor="end" font-size="12" fill="#6B7A90">330.00</text>
+<line x1="78" y1="189.0" x2="952" y2="189.0" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="193.0" text-anchor="end" font-size="12" fill="#6B7A90">332.00</text>
+<line x1="78" y1="81.4" x2="952" y2="81.4" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="85.4" text-anchor="end" font-size="12" fill="#6B7A90">334.00</text>
+<text x="68" y="22" text-anchor="end" font-size="11" fill="#8A97A8">元/克</text>
+<line x1="78" y1="34" x2="78" y2="344" stroke="#C7D2DF" stroke-width="1.2"/>
+<line x1="78" y1="344" x2="952" y2="344" stroke="#C7D2DF" stroke-width="1.2"/>
+<rect x="510.0" y="81.4" width="10" height="215.3" rx="5" fill="#8FB3DE" opacity="0.55"/>
+<circle cx="515.0" cy="189.0" r="6" fill="#FFFFFF" stroke="#1F4E79" stroke-width="3"/>
+<text x="515.0" y="176.0" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1F4E79">332.00</text>
+<text x="531.0" y="85.4" font-size="11.5" fill="#6B7A90">最高 334.00</text>
+<text x="531.0" y="300.6" font-size="11.5" fill="#6B7A90">最低 330.00</text>
+<text x="515.0" y="368.0" text-anchor="middle" font-size="11.5" fill="#5A6B80">2026-12-21</text>
+</svg>
+</div><div class="chart-view" data-window="15" data-count="1" data-range="2026-12-21 至 2026-12-21" hidden>
+<svg viewBox="0 0 1000 410" width="100%" preserveAspectRatio="xMidYMid meet" font-family="'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','WenQuanYi Micro Hei',sans-serif" role="img" aria-label="铂金 99.95% 当日综合价走势图" xmlns="http://www.w3.org/2000/svg">
+<line x1="78" y1="296.6" x2="952" y2="296.6" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="300.6" text-anchor="end" font-size="12" fill="#6B7A90">330.00</text>
+<line x1="78" y1="189.0" x2="952" y2="189.0" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="193.0" text-anchor="end" font-size="12" fill="#6B7A90">332.00</text>
+<line x1="78" y1="81.4" x2="952" y2="81.4" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="85.4" text-anchor="end" font-size="12" fill="#6B7A90">334.00</text>
+<text x="68" y="22" text-anchor="end" font-size="11" fill="#8A97A8">元/克</text>
+<line x1="78" y1="34" x2="78" y2="344" stroke="#C7D2DF" stroke-width="1.2"/>
+<line x1="78" y1="344" x2="952" y2="344" stroke="#C7D2DF" stroke-width="1.2"/>
+<rect x="510.0" y="81.4" width="10" height="215.3" rx="5" fill="#8FB3DE" opacity="0.55"/>
+<circle cx="515.0" cy="189.0" r="6" fill="#FFFFFF" stroke="#1F4E79" stroke-width="3"/>
+<text x="515.0" y="176.0" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1F4E79">332.00</text>
+<text x="531.0" y="85.4" font-size="11.5" fill="#6B7A90">最高 334.00</text>
+<text x="531.0" y="300.6" font-size="11.5" fill="#6B7A90">最低 330.00</text>
+<text x="515.0" y="368.0" text-anchor="middle" font-size="11.5" fill="#5A6B80">2026-12-21</text>
+</svg>
+</div><div class="chart-view" data-window="30" data-count="1" data-range="2026-12-21 至 2026-12-21">
+<svg viewBox="0 0 1000 410" width="100%" preserveAspectRatio="xMidYMid meet" font-family="'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','WenQuanYi Micro Hei',sans-serif" role="img" aria-label="铂金 99.95% 当日综合价走势图" xmlns="http://www.w3.org/2000/svg">
+<line x1="78" y1="296.6" x2="952" y2="296.6" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="300.6" text-anchor="end" font-size="12" fill="#6B7A90">330.00</text>
+<line x1="78" y1="189.0" x2="952" y2="189.0" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="193.0" text-anchor="end" font-size="12" fill="#6B7A90">332.00</text>
+<line x1="78" y1="81.4" x2="952" y2="81.4" stroke="#E3EAF2" stroke-width="1"/>
+<text x="68" y="85.4" text-anchor="end" font-size="12" fill="#6B7A90">334.00</text>
+<text x="68" y="22" text-anchor="end" font-size="11" fill="#8A97A8">元/克</text>
+<line x1="78" y1="34" x2="78" y2="344" stroke="#C7D2DF" stroke-width="1.2"/>
+<line x1="78" y1="344" x2="952" y2="344" stroke="#C7D2DF" stroke-width="1.2"/>
+<rect x="510.0" y="81.4" width="10" height="215.3" rx="5" fill="#8FB3DE" opacity="0.55"/>
+<circle cx="515.0" cy="189.0" r="6" fill="#FFFFFF" stroke="#1F4E79" stroke-width="3"/>
+<text x="515.0" y="176.0" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1F4E79">332.00</text>
+<text x="531.0" y="85.4" font-size="11.5" fill="#6B7A90">最高 334.00</text>
+<text x="531.0" y="300.6" font-size="11.5" fill="#6B7A90">最低 330.00</text>
+<text x="515.0" y="368.0" text-anchor="middle" font-size="11.5" fill="#5A6B80">2026-12-21</text>
+</svg>
+</div>
+  </div>
+</section>
+<section class="panel">
+  <h2>数据导出</h2>
+  <p class="hint">全部按钮均为本地生成，离线可用；Excel 含完整历史（超过 30 天的记录只在这里和 CSV 里）。</p>
+  <div class="toolbar">
+    <a class="btn primary" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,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" download="铂金价格.xlsx">导出 Excel（全部历史）</a>
+    <button class="btn" id="btnCsv30" type="button">导出近 30 天 CSV</button>
+    <button class="btn" id="btnPng" type="button">导出趋势图 PNG</button>
+    <div class="range">
+      <label for="dateFrom">按日期区间</label>
+      <input type="date" id="dateFrom" value="2026-12-21" min="2026-12-21" max="2026-12-21">
+      <span class="sep">至</span>
+      <input type="date" id="dateTo" value="2026-12-21" min="2026-12-21" max="2026-12-21">
+      <button class="btn" id="btnRange" type="button">导出区间 CSV</button>
+    </div>
+  </div>
+</section>
+<section class="panel">
+  <h2>历史记录</h2>
+  <p class="hint">按日期倒序 ｜ 共 1 条（全部历史）｜ 最新记录在最上方并高亮</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>日期</th><th>最低价格(元/克)</th><th>最高价格(元/克)</th><th>当日综合价(元/克)</th><th>较前日涨跌</th><th>记录时间</th></tr></thead>
+      <tbody>
+        <tr class="latest"><td>2026-12-21</td><td>330.00</td><td>334.00</td><td><strong>332.00</strong></td><td class="up">▲ +3</td><td>2026-12-21 19:07</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+<footer>
+  <p>数据来源：金属资讯网（www.i001.com）首页「贵金属」报价表，口径为「铂金 元/克」分组下 99.95% 报价；当日综合价取页面「今综合价」字段。</p>
+  <p>本页由本地脚本 platinum_scraper.py 自动生成，每次抓取后刷新。报价仅供参考，不构成投资建议。</p>
+</footer>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script id="price-data" type="application/json">[{"d":"2026-12-21","l":330.0,"h":334.0,"c":332.0,"ch":"+3","t":"2026-12-21 19:07"}]</script>
+<script>
+
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("price-data").textContent || "[]");
+  var $ = function (id) { return document.getElementById(id); };
+  var CSV_HEAD = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)", "较前日涨跌", "记录时间"];
+  var currentWindow = "30";
+
+  function parseDate(s) { var p = s.split("-"); return Date.UTC(+p[0], +p[1] - 1, +p[2]); }
+  function windowRows(days) {
+    if (!DATA.length) return [];
+    var last = parseDate(DATA[DATA.length - 1].d);
+    var cutoff = last - (days - 1) * 86400000;
+    return DATA.filter(function (r) { return parseDate(r.d) >= cutoff; });
+  }
+  function csvCell(v) {
+    v = String(v == null ? "" : v);
+    return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+  function toCsv(rows) {
+    var lines = [CSV_HEAD.join(",")];
+    rows.forEach(function (r) {
+      lines.push([r.d, Number(r.l).toFixed(2), Number(r.h).toFixed(2), Number(r.c).toFixed(2), r.ch || "", r.t || ""].map(csvCell).join(","));
+    });
+    return "\ufeff" + lines.join("\r\n") + "\r\n";
+  }
+  function downloadBlob(content, filename, mime) {
+    var blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = filename; a.style.display = "none";
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+  }
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $("toast"); if (!t) return;
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove("show"); }, 2800);
+  }
+
+  // 趋势图 7 / 15 / 30 天切换
+  var segBtns = Array.prototype.slice.call(document.querySelectorAll(".seg-btn"));
+  var views = Array.prototype.slice.call(document.querySelectorAll(".chart-view"));
+  function showWindow(w) {
+    currentWindow = String(w);
+    segBtns.forEach(function (b) {
+      var on = b.getAttribute("data-window") === currentWindow;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    views.forEach(function (v) { v.hidden = v.getAttribute("data-window") !== currentWindow; });
+    var cur = views.filter(function (v) { return v.getAttribute("data-window") === currentWindow; })[0];
+    var info = $("winInfo");
+    if (cur && info) {
+      var rng = cur.getAttribute("data-range");
+      info.textContent = "当前展示：近 " + currentWindow + " 天 · " + cur.getAttribute("data-count") + " 条记录" + (rng ? "（" + rng + "）" : "");
+    }
+  }
+  segBtns.forEach(function (b) {
+    b.addEventListener("click", function () { showWindow(b.getAttribute("data-window")); });
+  });
+  showWindow("30");
+
+  // 导出近 30 天 CSV
+  $("btnCsv30").addEventListener("click", function () {
+    var rows = windowRows(30);
+    if (!rows.length) { toast("暂无数据"); return; }
+    downloadBlob(toCsv(rows), "铂金价格_近30天_" + rows[rows.length - 1].d + ".csv", "text/csv;charset=utf-8");
+    toast("已导出近 30 天 CSV（" + rows.length + " 条）");
+  });
+
+  // 按日期区间导出 CSV
+  $("btnRange").addEventListener("click", function () {
+    var from = $("dateFrom").value, to = $("dateTo").value;
+    if (!from || !to) { toast("请先选择起始和结束日期"); return; }
+    if (from > to) { toast("起始日期不能晚于结束日期"); return; }
+    var rows = DATA.filter(function (r) { return r.d >= from && r.d <= to; });
+    if (!rows.length) { toast("该区间内没有记录"); return; }
+    downloadBlob(toCsv(rows), "铂金价格_" + from + "_" + to + ".csv", "text/csv;charset=utf-8");
+    toast("已导出 " + from + " 至 " + to + " 共 " + rows.length + " 条 CSV");
+  });
+
+  // 导出当前趋势图 PNG（把页面上可见的 SVG 转成图片）
+  $("btnPng").addEventListener("click", function () {
+    if (!DATA.length) { toast("暂无数据"); return; }
+    var cur = views.filter(function (v) { return v.getAttribute("data-window") === currentWindow; })[0];
+    var svg = cur ? cur.querySelector("svg") : null;
+    if (!svg) { toast("当前没有可导出的趋势图"); return; }
+    var W = 1000, H = 410, scale = 2;
+    var clone = svg.cloneNode(true);
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("width", String(W));
+    clone.setAttribute("height", String(H));
+    var xml = new XMLSerializer().serializeToString(clone);
+    var url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
+    var img = new Image();
+    img.onload = function () {
+      var canvas = document.createElement("canvas");
+      canvas.width = W * scale; canvas.height = H * scale;
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(function (blob) {
+        if (!blob) { toast("图片导出失败，请重试"); return; }
+        downloadBlob(blob, "铂金价格趋势_近" + currentWindow + "天_" + DATA[DATA.length - 1].d + ".png");
+        toast("已导出近 " + currentWindow + " 天趋势图 PNG");
+      }, "image/png");
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); toast("图片导出失败，请重试"); };
+    img.src = url;
+  });
+})();
+
+</script>
+</body>
+</html>
