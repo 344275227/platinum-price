@@ -1,9 +1,9 @@
 name: 铂金价格每日抓取
 
-# 每天 UTC 02:00 = 北京时间 10:00 抓取一次（GitHub 的定时任务可能有几分钟到十几分钟延迟）
+# 每天 UTC 01:30 = 北京时间 09:30 抓取一次（云端先跑；GitHub 定时任务可能有几分钟延迟）
 on:
   schedule:
-    - cron: "0 2 * * *"
+    - cron: "30 1 * * *"
   workflow_dispatch: {}   # 也可以在 Actions 页面手动点一次，用来立即验证
 
 permissions:
