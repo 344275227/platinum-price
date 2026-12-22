@@ -40,6 +40,7 @@ import traceback
 from datetime import date, datetime, timedelta
 from html import unescape
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 # 以下路径在 configure() 中按数据目录重设
@@ -998,6 +999,38 @@ def export_html(all_rows: list[dict], now: str, pages_copy: bool = False) -> Non
 # --------------------------------------------------------------------------- #
 GIT_DATA_FILES = ["铂金价格_日度记录.csv", "铂金价格.xlsx", "铂金价格看板.html",
                   "铂金价格趋势.png", "index.html", "run.log"]
+API_CSV_URL = "https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref=main"
+API_TIMEOUT = 6          # GitHub API 预检超时（秒），走 api.github.com，比 git 直连快且稳
+GIT_ATTEMPTS = 2         # git fetch/push 重试次数
+GIT_OP_TIMEOUT = 10      # 单次 git 网络操作超时（秒），连接失败最多等 10 秒即切换
+
+
+def fetch_remote_csv_via_api() -> tuple[str | None, str]:
+    """尝试用 GitHub API 读取仓库 main 分支的 CSV（国内通常比 git 直连稳定）。"""
+    try:
+        r = _git(["remote", "get-url", "origin"], timeout=5)
+        if r.returncode != 0:
+            return None, "未配置 origin"
+        m = re.search(r"github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?$", r.stdout.strip())
+        if not m:
+            return None, "origin 不是 GitHub 仓库"
+        owner, repo = m.group(1), m.group(2)
+        url = API_CSV_URL.format(owner=owner, repo=repo, path=quote(CSV_PATH.name))
+        req = Request(url, headers={**HEADERS, "Accept": "application/vnd.github.raw"})
+        with urlopen(req, timeout=API_TIMEOUT) as resp:
+            return resp.read().decode("utf-8-sig"), ""
+    except Exception as e:  # noqa: BLE001
+        return None, f"{type(e).__name__}: {e}"
+
+
+def remote_updated_today(csv_text: str, today: date) -> bool:
+    """仓库 CSV 的最新一条记录时间是否已经是今天（说明云端今天已成功更新）。"""
+    rows = list(csv.DictReader(csv_text.splitlines()))
+    if not rows:
+        return False
+    last = rows[-1]
+    fetched = (last.get("记录时间") or "").strip()
+    return fetched.startswith(today.isoformat())
 
 
 def _git(args: list[str], timeout: int = 90):
@@ -1025,13 +1058,17 @@ def sync_repo() -> tuple[bool, str]:
         if _git(["remote", "get-url", "origin"]).returncode != 0:
             return False, "未配置 origin 远程"
         r = None
-        for attempt in range(3):
-            r = _git(["fetch", "origin", "main"], timeout=30)
-            if r.returncode == 0:
+        for attempt in range(GIT_ATTEMPTS):
+            try:
+                r = _git(["fetch", "origin", "main"], timeout=GIT_OP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                r = None
+            if r is not None and r.returncode == 0:
                 break
-            time.sleep(2)
+            time.sleep(1)
         if r is None or r.returncode != 0:
-            return False, "git fetch 失败：" + (_git_err(r) if r is not None else "未知错误")
+            err = _git_err(r) if r is not None else "连接超时"
+            return False, "git fetch 失败：" + err
         existing = [f for f in GIT_DATA_FILES if _git(["cat-file", "-e", f"origin/main:{f}"]).returncode == 0]
         if existing:
             r = _git(["checkout", "origin/main", "--", *existing])
@@ -1060,13 +1097,16 @@ def commit_and_push(date_str: str) -> tuple[bool, str]:
         if r.returncode != 0:
             return False, "git commit 失败：" + _git_err(r)
         r = None
-        for attempt in range(3):
-            r = _git(["push", "origin", "HEAD:main"], timeout=35)
-            if r.returncode == 0:
+        for attempt in range(GIT_ATTEMPTS):
+            try:
+                r = _git(["push", "origin", "HEAD:main"], timeout=GIT_OP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                r = None
+            if r is not None and r.returncode == 0:
                 break
-            time.sleep(2)
+            time.sleep(1)
         if r is None or r.returncode != 0:
-            return False, "git push 失败：" + (_git_err(r) if r is not None else "未知错误")
+            return False, "git push 失败：" + (_git_err(r) if r is not None else "连接超时")
         return True, "已推送到 origin/main"
     except Exception as e:  # noqa: BLE001
         return False, f"推送异常：{type(e).__name__}: {e}"
@@ -1095,13 +1135,25 @@ def main(argv: list[str] | None = None) -> int:
     now = started.strftime("%Y-%m-%d %H:%M")
     push_ready = True
     push_note = ""
+    skip_push = False
     if args.push and not args.rebuild:
-        push_ready, push_note = sync_repo()
-        if push_ready:
-            log(f"SYNC {push_note}")
+        # 先走 GitHub API 快速预检（约 1 秒）：云端今天已更新则直接用仓库数据，不做慢的 git 同步/推送
+        remote_csv, api_err = fetch_remote_csv_via_api()
+        if remote_csv and remote_updated_today(remote_csv, started.date()):
+            CSV_PATH.write_text(remote_csv, encoding="utf-8-sig")
+            args.rebuild = True
+            skip_push = True
+            log("REMOTE-UP-TO-DATE 仓库已有今日数据，采用仓库数据")
+            print("[仓库已更新] 今天的数据已在仓库中，跳过抓取与 git 推送，直接用仓库数据刷新本地文件")
         else:
-            log(f"SYNC-FAILED {push_note}")
-            print(f"[警告] 仓库同步失败：{push_note}")
+            if api_err:
+                log(f"REMOTE-CHECK-FAILED {api_err}，回退 git 同步")
+            push_ready, push_note = sync_repo()
+            if push_ready:
+                log(f"SYNC {push_note}")
+            else:
+                log(f"SYNC-FAILED {push_note}")
+                print(f"[警告] 仓库同步失败：{push_note}")
     stage = "读取已有记录" if args.rebuild else "抓取首页"
     try:
         if args.rebuild:
@@ -1170,6 +1222,10 @@ def main(argv: list[str] | None = None) -> int:
     print("数据目录：" + str(BASE_DIR))
     print("已更新：" + "、".join(updated))
     if args.push:
+        if skip_push:
+            log("PUSH SKIP 仓库今日已由云端更新，无需重复推送")
+            print("[推送跳过] 今日数据已在仓库（云端已推送），本地仅做同步刷新")
+            return 0
         if not push_ready and not args.rebuild:
             log(f"PUSH SKIPPED 仓库未同步：{push_note}")
             print("[推送跳过] 仓库未同步，本次不上传（线上以仓库现有数据为准）")
