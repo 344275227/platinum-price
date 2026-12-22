@@ -1024,9 +1024,14 @@ def sync_repo() -> tuple[bool, str]:
             return False, "数据目录不是 git 仓库"
         if _git(["remote", "get-url", "origin"]).returncode != 0:
             return False, "未配置 origin 远程"
-        r = _git(["fetch", "origin", "main"])
-        if r.returncode != 0:
-            return False, "git fetch 失败：" + _git_err(r)
+        r = None
+        for attempt in range(3):
+            r = _git(["fetch", "origin", "main"], timeout=30)
+            if r.returncode == 0:
+                break
+            time.sleep(2)
+        if r is None or r.returncode != 0:
+            return False, "git fetch 失败：" + (_git_err(r) if r is not None else "未知错误")
         existing = [f for f in GIT_DATA_FILES if _git(["cat-file", "-e", f"origin/main:{f}"]).returncode == 0]
         if existing:
             r = _git(["checkout", "origin/main", "--", *existing])
@@ -1054,9 +1059,14 @@ def commit_and_push(date_str: str) -> tuple[bool, str]:
                   "commit", "-m", f"数据更新 {date_str}"])
         if r.returncode != 0:
             return False, "git commit 失败：" + _git_err(r)
-        r = _git(["push", "origin", "HEAD:main"])
-        if r.returncode != 0:
-            return False, "git push 失败：" + _git_err(r)
+        r = None
+        for attempt in range(3):
+            r = _git(["push", "origin", "HEAD:main"], timeout=35)
+            if r.returncode == 0:
+                break
+            time.sleep(2)
+        if r is None or r.returncode != 0:
+            return False, "git push 失败：" + (_git_err(r) if r is not None else "未知错误")
         return True, "已推送到 origin/main"
     except Exception as e:  # noqa: BLE001
         return False, f"推送异常：{type(e).__name__}: {e}"
