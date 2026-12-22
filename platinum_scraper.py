@@ -15,9 +15,11 @@
   run.log                 运行日志
 
 用法：
-  python platinum_scraper.py [--data-dir 目录] [--rebuild] [--pages]
+  python platinum_scraper.py [--data-dir 目录] [--rebuild] [--pages] [--push]
   --rebuild  不联网抓取，只用已有 CSV 重新生成导出文件（调样式/测试时用）
   --pages    额外输出一份 index.html（内容同看板，供 GitHub Pages 等静态托管）
+  --push     本机定时任务用：先同步 origin/main 数据，抓取成功生成全部文件后提交并推送；
+             抓取失败不推送，当日以仓库数据为准
 
 数据目录优先级：--data-dir > 环境变量 PT_DATA_DIR > 脚本所在目录（若已有记录 CSV）> ~/Documents/铂金价格监测
 退出码：0 成功；1 失败（抓取/解析失败时不写入任何数据，保留原有记录与文件）
@@ -31,6 +33,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 import traceback
@@ -991,6 +994,75 @@ def export_html(all_rows: list[dict], now: str, pages_copy: bool = False) -> Non
 
 
 # --------------------------------------------------------------------------- #
+# 仓库同步（--push）：成功才推送；失败不推送，当日以仓库数据为准
+# --------------------------------------------------------------------------- #
+GIT_DATA_FILES = ["铂金价格_日度记录.csv", "铂金价格.xlsx", "铂金价格看板.html",
+                  "铂金价格趋势.png", "index.html", "run.log"]
+
+
+def _git(args: list[str], timeout: int = 90):
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return subprocess.run(
+        ["git", "-C", str(BASE_DIR), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, env=env,
+    )
+
+
+def _git_err(r) -> str:
+    lines = [x.strip() for x in ((r.stderr or "") + "\n" + (r.stdout or "")).splitlines() if x.strip()]
+    return lines[-1] if lines else f"exit {r.returncode}"
+
+
+def sync_repo() -> tuple[bool, str]:
+    """抓取前把数据文件对齐到 origin/main，保证本地是在仓库最新数据上追加。
+    只刷新生成的数据文件，不动本地脚本等未提交修改。"""
+    try:
+        r = _git(["rev-parse", "--is-inside-work-tree"])
+        if r.returncode != 0:
+            return False, "数据目录不是 git 仓库"
+        if _git(["remote", "get-url", "origin"]).returncode != 0:
+            return False, "未配置 origin 远程"
+        r = _git(["fetch", "origin", "main"])
+        if r.returncode != 0:
+            return False, "git fetch 失败：" + _git_err(r)
+        existing = [f for f in GIT_DATA_FILES if _git(["cat-file", "-e", f"origin/main:{f}"]).returncode == 0]
+        if existing:
+            r = _git(["checkout", "origin/main", "--", *existing])
+            if r.returncode != 0:
+                return False, "取回仓库数据失败：" + _git_err(r)
+        # 分支对齐到 origin/main（--mixed 保留工作区）
+        r = _git(["reset", "--mixed", "origin/main"])
+        if r.returncode != 0:
+            return False, "对齐 origin/main 失败：" + _git_err(r)
+        return True, "已同步 origin/main"
+    except Exception as e:  # noqa: BLE001
+        return False, f"同步异常：{type(e).__name__}: {e}"
+
+
+def commit_and_push(date_str: str) -> tuple[bool, str]:
+    """把本次成功生成的文件提交并推送到 origin/main。"""
+    try:
+        files = [f for f in GIT_DATA_FILES if (BASE_DIR / f).exists()]
+        r = _git(["add", "--", *files])
+        if r.returncode != 0:
+            return False, "git add 失败：" + _git_err(r)
+        if _git(["diff", "--cached", "--quiet"]).returncode == 0:
+            return True, "数据无变化，无需提交"
+        r = _git(["-c", "user.name=platinum-bot", "-c", "user.email=platinum-bot@local",
+                  "commit", "-m", f"数据更新 {date_str}"])
+        if r.returncode != 0:
+            return False, "git commit 失败：" + _git_err(r)
+        r = _git(["push", "origin", "HEAD:main"])
+        if r.returncode != 0:
+            return False, "git push 失败：" + _git_err(r)
+        return True, "已推送到 origin/main"
+    except Exception as e:  # noqa: BLE001
+        return False, f"推送异常：{type(e).__name__}: {e}"
+
+
+# --------------------------------------------------------------------------- #
 # 主流程
 # --------------------------------------------------------------------------- #
 def main(argv: list[str] | None = None) -> int:
@@ -1004,11 +1076,22 @@ def main(argv: list[str] | None = None) -> int:
                         help="数据目录（默认：PT_DATA_DIR 环境变量 > 脚本所在目录若已有记录 > ~/Documents/铂金价格监测）")
     parser.add_argument("--rebuild", action="store_true", help="不抓取，仅用已有 CSV 重新生成全部导出文件")
     parser.add_argument("--pages", action="store_true", help="额外生成 index.html 副本（供 GitHub Pages 等静态托管）")
+    parser.add_argument("--push", action="store_true",
+                        help="抓取前同步 origin/main，成功后提交并推送到仓库；失败不推送（当日以仓库数据为准）")
     args = parser.parse_args(argv)
     configure(resolve_base_dir(args.data_dir))
 
     started = datetime.now()
     now = started.strftime("%Y-%m-%d %H:%M")
+    push_ready = True
+    push_note = ""
+    if args.push and not args.rebuild:
+        push_ready, push_note = sync_repo()
+        if push_ready:
+            log(f"SYNC {push_note}")
+        else:
+            log(f"SYNC-FAILED {push_note}")
+            print(f"[警告] 仓库同步失败：{push_note}")
     stage = "读取已有记录" if args.rebuild else "抓取首页"
     try:
         if args.rebuild:
@@ -1047,7 +1130,7 @@ def main(argv: list[str] | None = None) -> int:
         stage = "生成 PNG 趋势图"
         export_png(rows, now)
         stage = "生成 HTML 看板"
-        export_html(rows, now, pages_copy=args.pages)
+        export_html(rows, now, pages_copy=args.pages or args.push)
     except Exception as e:  # noqa: BLE001
         detail = traceback.format_exc(limit=3)
         log(f"FAILED [{stage}] {type(e).__name__}: {e}")
@@ -1062,7 +1145,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     updated = [XLSX_PATH.name, PNG_PATH.name, HTML_PATH.name]
-    if args.pages:
+    if args.pages or args.push:
         updated.append(INDEX_PATH.name)
     if args.rebuild:
         log(f"OK rebuild 累计{len(rows)}条 最新{rec['date']} 综合{rec['comp']:.2f}")
@@ -1076,6 +1159,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"累计记录：{len(rows)} 条（{rows[0]['date']} 至 {rows[-1]['date']}）")
     print("数据目录：" + str(BASE_DIR))
     print("已更新：" + "、".join(updated))
+    if args.push:
+        if not push_ready and not args.rebuild:
+            log(f"PUSH SKIPPED 仓库未同步：{push_note}")
+            print("[推送跳过] 仓库未同步，本次不上传（线上以仓库现有数据为准）")
+            return 0
+        ok, msg = commit_and_push(rec["date"])
+        if ok:
+            log(f"PUSH OK {msg}")
+            print(f"[推送成功] {msg}")
+        else:
+            log(f"PUSH FAILED {msg}")
+            print(f"[推送失败] {msg}（本地数据已保留，线上暂以仓库现有数据为准）")
     return 0
 
 

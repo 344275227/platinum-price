@@ -33,18 +33,18 @@
 
 ```bash
 python -m pip install openpyxl matplotlib
-python platinum_scraper.py --data-dir "D:/铂金价格监测"
+python platinum_scraper.py --data-dir "D:/铂金价格监测" --push
 ```
 
-可选参数：`--rebuild` 不联网只用已有 CSV 重新生成导出文件；`--pages` 额外生成 `index.html`。
+可选参数：`--rebuild` 不联网只用已有 CSV 重新生成导出文件；`--pages` 额外生成 `index.html`；`--push` 抓取前先同步 `origin/main`，成功后提交并推送（失败不推送，当日以仓库数据为准）。
 
 ## 云端部署（已上线）
 
 - GitHub 仓库：<https://github.com/344275227/platinum-price>
 - 线上看板（GitHub Pages，已开启）：<https://344275227.github.io/platinum-price/>
-- 工作流：`.github/workflows/daily.yml`，cron `30 8 * * *`（UTC）= 北京时间每天 16:30；`TZ=Asia/Shanghai` 保证「记录时间」为北京时间。
+- 工作流：`.github/workflows/daily.yml`，cron `0 2 * * *`（UTC）= 北京时间每天 10:00；`TZ=Asia/Shanghai` 保证「记录时间」为北京时间。
 
-流程已是运行状态：每天 16:30 自动抓取 → 提交数据回仓库 → 自动重新发布看板。云端提交使用仓库自带的 `GITHUB_TOKEN`（`contents: write` + `pages: write`），**不需要**在仓库里配置任何个人令牌。
+流程已是运行状态：每天 10:00 自动抓取 → 提交数据回仓库 → 自动重新发布看板。云端提交使用仓库自带的 `GITHUB_TOKEN`（`contents: write` + `pages: write`），**不需要**在仓库里配置任何个人令牌。
 
 ### 想在别人的账号下复刻
 
@@ -58,7 +58,7 @@ python platinum_scraper.py --data-dir "D:/铂金价格监测"
    ```
 
 3. 打开仓库 **Settings → Pages → Build and deployment**，把 Source 选成 **GitHub Actions**（或在 API 里 `POST /repos/<owner>/<repo>/pages` `{"build_type":"workflow"}`）。
-4. 打开仓库 **Actions** 页，点一次「铂金价格每日抓取」→ **Run workflow** 立即验证；之后每天 16:30 自动运行。
+4. 打开仓库 **Actions** 页，点一次「铂金价格每日抓取」→ **Run workflow** 立即验证；之后每天 10:00 自动运行。
 
 完成后的看板地址：`https://<用户名>.github.io/platinum-price/`（手机也能打开）。
 
@@ -71,8 +71,8 @@ python platinum_scraper.py --data-dir "D:/铂金价格监测"
 
 ## 本机 + 云端双保险
 
-- 云端（GitHub Actions）：每天 16:30 抓取，不依赖电脑开机。
-- 本机（WorkBuddy 定时任务）：同样每天 16:30 跑一次，作为当晚本机文件的即时更新；电脑没开时会跳过，不影响云端。
+- 云端（GitHub Actions）：每天 10:00 抓取，不依赖电脑开机。
+- 本机（WorkBuddy 定时任务）：每天 10:00 跑一次，带 `--push`：本机抓取成功则提交并推送到仓库；本机未跑成功时不推送，当日以仓库数据为准。
 - 两边都按日期唯一写入，同一天重复抓取只覆盖、不产生重复行。
 
 ## 常见问题
