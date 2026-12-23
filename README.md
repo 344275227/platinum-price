@@ -38,11 +38,17 @@ python platinum_scraper.py --data-dir "D:/铂金价格监测" --push
 
 可选参数：`--rebuild` 不联网只用已有 CSV 重新生成导出文件；`--pages` 额外生成 `index.html`；`--push` 抓取前先同步 `origin/main`，成功后提交并推送（失败不推送，当日以仓库数据为准）。
 
+### 同步通道（本机网络到 github.com 不稳时）
+
+1. 先用 `api.github.com` 预检仓库 CSV：今天已由云端更新 → 直接采用仓库数据刷新本地，不走 git。
+2. 否则走 `git fetch` 同步 + 抓取 + `git push`。
+3. 若 git 直连超时：自动用 GitHub API 取回仓库 CSV 作基线，抓取生成后改用 **GitHub API 直传**（Git Data API 一次提交全部文件，非强推；远端已变化则放弃），提交会触发云端只重新发布 Pages。凭据取 `GH_TOKEN`/`GITHUB_TOKEN` 环境变量，或本机 git credential（已登录的 GitHub 账号）。
+
 ## 云端部署（已上线）
 
 - GitHub 仓库：<https://github.com/344275227/platinum-price>
 - 线上看板（GitHub Pages，已开启）：<https://344275227.github.io/platinum-price/>
-- 工作流：`.github/workflows/daily.yml`，cron `30 1 * * *`（UTC）= 北京时间每天 09:30；`TZ=Asia/Shanghai` 保证「记录时间」为北京时间。
+- 工作流：`.github/workflows/daily.yml`，cron `30 0,1,2 * * *`（UTC）= 北京时间每天 08:30 / 09:30 / 10:30 各跑一次（连续三次尝试避开 GitHub 定时延迟；同日重跑覆盖同一条记录，数据无变化不提交）；`TZ=Asia/Shanghai` 保证「记录时间」为北京时间。main 上有数据文件提交时（例如本机经 API 直传）只重新发布 Pages。
 
 流程已是运行状态：云端每天 09:30 自动抓取 → 提交数据回仓库 → 自动重新发布看板；本机 10:00 再同步刷新。云端提交使用仓库自带的 `GITHUB_TOKEN`（`contents: write` + `pages: write`），**不需要**在仓库里配置任何个人令牌。
 

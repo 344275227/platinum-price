@@ -40,6 +40,7 @@ import traceback
 from datetime import date, datetime, timedelta
 from html import unescape
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -1113,6 +1114,100 @@ def commit_and_push(date_str: str) -> tuple[bool, str]:
 
 
 # --------------------------------------------------------------------------- #
+# GitHub API 直传（备用通道）：本机 git 直连 github.com 超时时使用
+# 走 api.github.com（通常可通），用 Git Data API 一次提交全部文件，不覆盖他人新提交
+# --------------------------------------------------------------------------- #
+API_ROOT = "https://api.github.com/repos/{owner}/{repo}"
+
+
+def _repo_slug() -> tuple[str, str] | None:
+    r = _git(["remote", "get-url", "origin"], timeout=5)
+    if r.returncode != 0:
+        return None
+    m = re.search(r"github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?$", r.stdout.strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _github_token() -> str:
+    for k in ("GH_TOKEN", "GITHUB_TOKEN"):
+        v = (os.environ.get(k) or "").strip()
+        if v:
+            return v
+    try:
+        env = dict(os.environ)
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        r = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\n\n",
+                           capture_output=True, text=True, timeout=10, env=env)
+        for line in r.stdout.splitlines():
+            if line.startswith("password="):
+                return line.split("=", 1)[1].strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def _api(method: str, url: str, token: str, payload: dict | None = None, timeout: int = 20) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = Request(url, data=data, method=method, headers={
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+        "User-Agent": "platinum-scraper",
+    })
+    with urlopen(req, timeout=timeout) as resp:
+        body = resp.read().decode("utf-8")
+        return json.loads(body) if body else {}
+
+
+def publish_via_api(date_str: str) -> tuple[bool, str]:
+    """git 不通时的备用上传：用 GitHub API 把生成文件打包成一次提交推到 main。
+    非强推（force=false），若远端已被更新则放弃，避免覆盖云端刚提交的数据。"""
+    try:
+        token = _github_token()
+        if not token:
+            return False, "无可用 GitHub 凭据（git credential 未登录）"
+        slug = _repo_slug()
+        if not slug:
+            return False, "origin 不是 GitHub 仓库"
+        root = API_ROOT.format(owner=slug[0], repo=slug[1])
+        # 上传前再确认一次：仓库今天是否已更新（云端可能刚跑完）
+        remote_csv, _ = fetch_remote_csv_via_api()
+        if remote_csv and remote_updated_today(remote_csv, date.today()):
+            return True, "仓库今日已更新，无需重复上传"
+        files = [f for f in GIT_DATA_FILES if (BASE_DIR / f).exists()]
+        ref = _api("GET", root + "/git/ref/heads/main", token)
+        head = ref["object"]["sha"]
+        base_tree = _api("GET", root + f"/git/commits/{head}", token)["tree"]["sha"]
+        tree = []
+        for f in files:
+            raw = (BASE_DIR / f).read_bytes()
+            blob = _api("POST", root + "/git/blobs", token,
+                        {"content": base64.b64encode(raw).decode("ascii"), "encoding": "base64"})
+            tree.append({"path": f, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+        new_tree = _api("POST", root + "/git/trees", token, {"base_tree": base_tree, "tree": tree})
+        commit = _api("POST", root + "/git/commits", token,
+                      {"message": f"数据更新 {date_str}", "tree": new_tree["sha"], "parents": [head]})
+        try:
+            _api("PATCH", root + "/git/refs/heads/main", token,
+                 {"sha": commit["sha"], "force": False})
+        except HTTPError as e:
+            if e.code == 422:
+                return False, "远端 main 已变化（可能云端刚推送），本次不覆盖，以仓库数据为准"
+            raise
+        return True, f"已通过 GitHub API 提交 {commit['sha'][:7]} 到 main"
+    except HTTPError as e:
+        detail = ""
+        try:
+            detail = json.loads(e.read().decode("utf-8")).get("message", "")
+        except Exception:  # noqa: BLE001
+            pass
+        return False, f"GitHub API {e.code}：{detail or e.reason}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"API 上传异常：{type(e).__name__}: {e}"
+
+
+# --------------------------------------------------------------------------- #
 # 主流程
 # --------------------------------------------------------------------------- #
 def main(argv: list[str] | None = None) -> int:
@@ -1154,6 +1249,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 log(f"SYNC-FAILED {push_note}")
                 print(f"[警告] 仓库同步失败：{push_note}")
+                if remote_csv:
+                    # git 直连不通时，用 API 取回的仓库 CSV 作基线，避免本地缺失线上已有记录
+                    CSV_PATH.write_text(remote_csv, encoding="utf-8-sig")
+                    log("SYNC-FALLBACK 已用 GitHub API 取回仓库 CSV 作为基线，生成后改走 API 直传")
+                    print("[提示] 已通过 GitHub API 取回仓库最新 CSV 作为基线，抓取生成后将改用 API 直传")
     stage = "读取已有记录" if args.rebuild else "抓取首页"
     try:
         if args.rebuild:
@@ -1227,16 +1327,28 @@ def main(argv: list[str] | None = None) -> int:
             print("[推送跳过] 今日数据已在仓库（云端已推送），本地仅做同步刷新")
             return 0
         if not push_ready and not args.rebuild:
-            log(f"PUSH SKIPPED 仓库未同步：{push_note}")
-            print("[推送跳过] 仓库未同步，本次不上传（线上以仓库现有数据为准）")
+            # git 同步不通：本地已基于 API 取回的仓库 CSV 生成，改走 GitHub API 直传
+            ok, msg = publish_via_api(rec["date"])
+            if ok:
+                log(f"PUSH OK via API {msg}")
+                print(f"[推送成功] {msg}（git 直连不通，已自动改用 API 通道）")
+            else:
+                log(f"PUSH FAILED via API {msg}")
+                print(f"[推送失败] {msg}（本地数据已保留，线上暂以仓库现有数据为准）")
             return 0
         ok, msg = commit_and_push(rec["date"])
         if ok:
             log(f"PUSH OK {msg}")
             print(f"[推送成功] {msg}")
         else:
-            log(f"PUSH FAILED {msg}")
-            print(f"[推送失败] {msg}（本地数据已保留，线上暂以仓库现有数据为准）")
+            log(f"PUSH-FAILED(git) {msg}，尝试 API 通道")
+            ok2, msg2 = publish_via_api(rec["date"])
+            if ok2:
+                log(f"PUSH OK via API {msg2}")
+                print(f"[推送成功] {msg2}（git 推送失败，已自动改用 API 通道）")
+            else:
+                log(f"PUSH FAILED {msg}；API 通道也失败：{msg2}")
+                print(f"[推送失败] {msg}；API 通道也失败：{msg2}（本地数据已保留，线上暂以仓库现有数据为准）")
     return 0
 
 

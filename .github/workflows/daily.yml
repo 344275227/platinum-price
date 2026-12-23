@@ -1,10 +1,20 @@
 name: 铂金价格每日抓取
 
-# 每天 UTC 01:30 = 北京时间 09:30 抓取一次（云端先跑；GitHub 定时任务可能有几分钟延迟）
+# 云端定时：UTC 00:30 / 01:30 / 02:30 = 北京时间 08:30 / 09:30 / 10:30
+# 连续三次尝试，避开 GitHub 定时任务延迟，也覆盖报价不同时间更新的情况（同日重跑覆盖同一条记录，无变化不提交）
+# 另：main 上有数据文件提交（例如本机经 API 备用通道直传）时，只重新发布 Pages，不重复抓取
 on:
   schedule:
-    - cron: "30 1 * * *"
+    - cron: "30 0,1,2 * * *"
   workflow_dispatch: {}   # 也可以在 Actions 页面手动点一次，用来立即验证
+  push:
+    branches: [main]
+    paths:
+      - "index.html"
+      - "铂金价格看板.html"
+      - "铂金价格_日度记录.csv"
+      - "铂金价格.xlsx"
+      - "铂金价格趋势.png"
 
 permissions:
   contents: write
@@ -20,6 +30,7 @@ concurrency:
 
 jobs:
   scrape:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
@@ -56,6 +67,7 @@ jobs:
 
   deploy-pages:
     needs: scrape
+    if: ${{ !cancelled() && (needs.scrape.result == 'success' || needs.scrape.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
