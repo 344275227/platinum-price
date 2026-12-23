@@ -983,13 +983,46 @@ def export_html(all_rows: list[dict], now: str, pages_copy: bool = False) -> Non
   <p>本页由本地脚本 platinum_scraper.py 自动生成，每次抓取后刷新。报价仅供参考，不构成投资建议。</p>
 </footer>"""
 
+    auto_refresh = """<script>
+(function () {
+  // 自动检查更新：页面保持打开时每 5 分钟（以及切回标签页时）绕过缓存取一次最新页面，
+  // 若“页面生成于”时间变化则带参数强制刷新，保证看板每天自动更新；离线打开时静默跳过。
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  var pat = /页面生成于\\s*([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2})/;
+  var hit = document.body.innerHTML.match(pat);
+  var mine = hit ? hit[1] : '';
+  if (!mine) return;
+  var busy = false;
+  function check() {
+    if (busy || document.hidden) return;
+    busy = true;
+    fetch(location.pathname + '?ts=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (t) {
+        var m = t.match(pat);
+        if (m && m[1] !== mine) location.replace(location.pathname + '?v=' + Date.now());
+      })
+      .catch(function () {})
+      .then(function () { busy = false; });
+  }
+  setInterval(check, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) setTimeout(check, 500);
+  });
+  setTimeout(check, 4000);
+})();
+</script>"""
+
     page = ('<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
+            '<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">\n'
+            '<meta http-equiv="Pragma" content="no-cache">\n'
+            '<meta http-equiv="Expires" content="0">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             '<title>铂金 99.95% 价格看板</title>\n<style>' + CSS + '</style>\n</head>\n<body>\n<main>\n'
             + header + "\n" + cards + "\n" + chart_panel + "\n" + export_panel + "\n" + table_panel
             + "\n" + footer + '\n</main>\n<div class="toast" id="toast" role="status" aria-live="polite"></div>\n'
             + '<script id="price-data" type="application/json">' + data_json + '</script>\n'
-            + '<script>\n' + JS + '\n</script>\n</body>\n</html>\n')
+            + '<script>\n' + JS + '\n</script>\n' + auto_refresh + '\n</body>\n</html>\n')
     HTML_PATH.write_text(page, encoding="utf-8")
     if pages_copy:
         INDEX_PATH.write_text(page, encoding="utf-8")
