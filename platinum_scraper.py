@@ -6,11 +6,13 @@
 数据来源：金属资讯网首页 http://www.i001.com/index.shtml
            「贵金属」价格表 -> 分组「铂金 元/克 (月-日)」-> 品名 99.95% 行
 字段：日期、最低价格、最高价格、当日综合价（页面「今综合价」）、较前日涨跌、记录时间
+主口径：每日取「最低价格」（ratings 里 99.95% 行的最低价），趋势图、看板主卡片、
+        「较前日涨跌」均按最低价计算；最高价与当日综合价作为参考列一并保留。
 
 数据目录下生成：
   铂金价格_日度记录.csv   累计原始记录（UTF-8-SIG，按日期唯一，同日重跑覆盖）
   铂金价格.xlsx           「价格记录」表（全部历史）+「趋势图」表（全部历史，Excel 原生折线图）
-  铂金价格趋势.png        最近 30 天折线图（横轴日期，纵轴当日综合价）
+  铂金价格趋势.png        最近 30 天折线图（横轴日期，纵轴当日最低价）
   铂金价格看板.html       离线看板：最新价卡片 + 可切 7/15/30 天的趋势图 + 全部历史表 + 导出按钮
   run.log                 运行日志
 
@@ -59,7 +61,11 @@ GRADE = "99.95%"
 CHART_MAX_DAYS = 30          # 看板/PNG 趋势图最多展示最近 30 天
 CHART_WINDOWS = (7, 15, 30)  # 看板可选窗口
 
-CSV_FIELDS = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)", "较前日涨跌", "记录时间"]
+PRIMARY_KEY = "low"           # 每日主口径：最低价
+PRIMARY_LABEL = "最低价"
+CSV_FIELDS = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)",
+              "较前日涨跌(最低价)", "记录时间"]
+CHANGE_HEADER_ALIASES = ("较前日涨跌(最低价)", "较前日涨跌")
 HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
@@ -211,12 +217,13 @@ def load_records() -> dict:
     with CSV_PATH.open("r", encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
             try:
+                change = next((row[k] for k in CHANGE_HEADER_ALIASES if row.get(k) is not None), "")
                 rec = {
                     "date": row["日期"].strip(),
                     "low": float(row["最低价格(元/克)"]),
                     "high": float(row["最高价格(元/克)"]),
                     "comp": float(row["当日综合价(元/克)"]),
-                    "change": (row.get("较前日涨跌") or "—").strip() or "—",
+                    "change": (change or "—").strip() or "—",
                     "fetched_at": (row.get("记录时间") or "").strip(),
                 }
             except (KeyError, ValueError, AttributeError):
@@ -224,6 +231,24 @@ def load_records() -> dict:
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", rec["date"]):
                 records[rec["date"]] = rec
     return records
+
+
+def fmt_change(delta: float) -> str:
+    """涨跌格式化：+2.5 / -4 / +0（保留两位以内小数，去掉多余的 0）。"""
+    v = round(delta, 2)
+    if abs(v) < 0.005:
+        return "+0"
+    s = f"{v:+.2f}".rstrip("0").rstrip(".")
+    return s
+
+
+def apply_primary_change(rows: list[dict]) -> None:
+    """按主口径（最低价）逐行重算「较前日涨跌」：首行保留原值，其余 = 当日最低价 - 前一日最低价。"""
+    prev = None
+    for i, r in enumerate(rows):
+        if i > 0 and prev is not None:
+            r["change"] = fmt_change(r[PRIMARY_KEY] - prev[PRIMARY_KEY])
+        prev = r
 
 
 def save_records(rows: list[dict]) -> None:
@@ -289,7 +314,7 @@ def export_excel(rows: list[dict], now: str) -> None:
     c.alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws.row_dimensions[1].height = 30
 
-    headers = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)", "较前日涨跌", "记录时间"]
+    headers = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)", "较前日涨跌(最低价)", "记录时间"]
     header_fill = PatternFill("solid", fgColor=NAVY)
     for col, h in enumerate(headers, start=1):
         cell = ws.cell(row=2, column=col, value=h)
@@ -313,7 +338,7 @@ def export_excel(rows: list[dict], now: str) -> None:
         ws.cell(row=row_idx, column=1).number_format = "yyyy-mm-dd"
         for col in (2, 3, 4):
             ws.cell(row=row_idx, column=col).number_format = "0.00"
-        ws.cell(row=row_idx, column=4).font = Font(name=FONT, size=10.5, bold=True, color=NAVY)
+        ws.cell(row=row_idx, column=2).font = Font(name=FONT, size=10.5, bold=True, color=NAVY)
         ws.row_dimensions[row_idx].height = 21
 
     for col, width in zip("ABCDEF", (13, 15, 15, 17, 12, 19)):
@@ -324,7 +349,7 @@ def export_excel(rows: list[dict], now: str) -> None:
     ws.merge_cells(start_row=summary_row, start_column=1, end_row=summary_row, end_column=6)
     s = ws.cell(row=summary_row, column=1)
     first, last = rows[0], rows[-1]
-    s.value = (f"累计记录 {n} 条 ｜ 起始 {first['date']} ｜ 最新 {last['date']} 综合价 {last['comp']:.2f} 元/克"
+    s.value = (f"累计记录 {n} 条 ｜ 起始 {first['date']} ｜ 最新 {last['date']} 最低价 {last['low']:.2f} 元/克"
                f" ｜ 记录截至 {now}")
     s.font = Font(name=FONT, size=9.5, color="5A6B80")
     s.alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -341,11 +366,11 @@ def export_excel(rows: list[dict], now: str) -> None:
     ws2.sheet_view.showGridLines = False
 
     chart = LineChart()
-    chart.title = "铂金 99.95% 当日综合价走势（全部历史，元/克）"
+    chart.title = "铂金 99.95% 当日最低价走势（全部历史，元/克）"
     chart.style = 2
     chart.width = 25.5
     chart.height = 11.8
-    chart.y_axis.title = "当日综合价(元/克)"
+    chart.y_axis.title = "当日最低价(元/克)"
     chart.x_axis.title = "日期"
     chart.y_axis.delete = False
     chart.x_axis.delete = False
@@ -353,7 +378,7 @@ def export_excel(rows: list[dict], now: str) -> None:
     chart.y_axis.majorGridlines = ChartLines()
     chart.legend.position = "b"
 
-    data = Reference(ws, min_col=4, min_row=2, max_row=last_row)
+    data = Reference(ws, min_col=2, min_row=2, max_row=last_row)
     cats = Reference(ws, min_col=1, min_row=3, max_row=last_row)
     chart.add_data(data, titles_from_data=True)
     chart.set_categories(cats)
@@ -380,15 +405,15 @@ def export_excel(rows: list[dict], now: str) -> None:
 
     base = 25
     ws2.cell(row=base, column=1, value="统计摘要").font = Font(name=FONT, size=11.5, bold=True, color=NAVY)
-    comps = [r["comp"] for r in rows]
+    lows = [r["low"] for r in rows]
     stats = [
         ("累计记录", f"{n} 条"),
         ("起始日期", first["date"]),
         ("最新日期", last["date"]),
-        ("最新综合价", f"{last['comp']:.2f} 元/克"),
-        ("区间最高综合价", f"{max(comps):.2f} 元/克"),
-        ("区间最低综合价", f"{min(comps):.2f} 元/克"),
-        ("区间综合均价", f"{sum(comps) / n:.2f} 元/克"),
+        ("最新最低价", f"{last['low']:.2f} 元/克"),
+        ("区间最高最低价", f"{max(lows):.2f} 元/克"),
+        ("区间最低最低价", f"{min(lows):.2f} 元/克"),
+        ("区间最低价均价", f"{sum(lows) / n:.2f} 元/克"),
         ("数据更新于", now),
     ]
     for k, (label, value) in enumerate(stats):
@@ -453,7 +478,6 @@ def export_png(all_rows: list[dict], now: str) -> None:
     xs = list(range(n))
     lows = [r["low"] for r in rows]
     highs = [r["high"] for r in rows]
-    comps = [r["comp"] for r in rows]
     dates = [r["date"] for r in rows]
 
     fig, ax = plt.subplots(figsize=(11.8, 5.6), dpi=180)
@@ -462,28 +486,25 @@ def export_png(all_rows: list[dict], now: str) -> None:
 
     if n >= 2:
         ax.fill_between(xs, lows, highs, color="#8FB3DE", alpha=0.30, linewidth=0,
-                        label="当日区间（最低–最高）", zorder=1)
+                        label="当日区间（最高–最低）", zorder=1)
     else:
         ax.vlines([0], lows, highs, color="#8FB3DE", alpha=0.45, linewidth=10, zorder=1)
-        ax.plot([0], [lows[0]], marker="_", ms=18, color="#5B86B8", mew=2, zorder=2)
         ax.plot([0], [highs[0]], marker="_", ms=18, color="#5B86B8", mew=2, zorder=2)
 
-    ax.plot(xs, comps, color="#1F4E79", linewidth=2.4 if n <= 60 else 1.7,
+    ax.plot(xs, lows, color="#1F4E79", linewidth=2.4 if n <= 60 else 1.7,
             marker="o", markersize=6.5 if n <= 60 else 3.2, markerfacecolor="#FFFFFF",
-            markeredgewidth=2.2 if n <= 60 else 1.2, zorder=3, label="当日综合价")
+            markeredgewidth=2.2 if n <= 60 else 1.2, zorder=3, label="当日最低价")
 
     for i in range(n):
         if n <= 12:
-            ax.annotate(f"{comps[i]:.2f}", (xs[i], comps[i]), xytext=(0, 12), textcoords="offset points",
+            ax.annotate(f"{lows[i]:.2f}", (xs[i], lows[i]), xytext=(0, 12), textcoords="offset points",
                         ha="center", fontsize=10, fontweight="bold", color="#1F4E79", zorder=4)
     if n > 12:
-        ax.annotate(f"{comps[-1]:.2f}", (xs[-1], comps[-1]), xytext=(0, 12), textcoords="offset points",
+        ax.annotate(f"{lows[-1]:.2f}", (xs[-1], lows[-1]), xytext=(0, 12), textcoords="offset points",
                     ha="center", fontsize=10, fontweight="bold", color="#1F4E79", zorder=4)
 
     if n == 1:
         ax.annotate(f"最高 {highs[0]:.2f}", (0, highs[0]), xytext=(14, 0), textcoords="offset points",
-                    va="center", ha="left", fontsize=9.5, color="#5B6B7F", zorder=4)
-        ax.annotate(f"最低 {lows[0]:.2f}", (0, lows[0]), xytext=(14, 0), textcoords="offset points",
                     va="center", ha="left", fontsize=9.5, color="#5B6B7F", zorder=4)
     elif n == 2:
         ax.annotate(f"最高 {highs[0]:.2f}", (0, highs[0]), xytext=(0, 9), textcoords="offset points",
@@ -491,7 +512,7 @@ def export_png(all_rows: list[dict], now: str) -> None:
         ax.annotate(f"最低 {lows[0]:.2f}", (0, lows[0]), xytext=(0, -17), textcoords="offset points",
                     ha="center", fontsize=9, color="#5B6B7F", zorder=4)
 
-    lo, hi = min(lows + comps), max(highs + comps)
+    lo, hi = min(lows), max(highs)
     span = max(hi - lo, 0.5)
     pad = max(0.6, span * 0.24)
     ax.set_ylim(lo - pad, hi + pad)
@@ -518,10 +539,10 @@ def export_png(all_rows: list[dict], now: str) -> None:
     ax.tick_params(axis="y", labelsize=9.2, colors="#4A5A6E")
     ax.tick_params(axis="x", length=0)
     ax.set_xlabel("日期", fontsize=10, color="#4A5A6E", labelpad=8)
-    ax.set_ylabel("当日综合价（元/克）", fontsize=10, color="#4A5A6E", labelpad=8)
+    ax.set_ylabel("当日最低价（元/克）", fontsize=10, color="#4A5A6E", labelpad=8)
     ax.legend(loc="upper left", frameon=False, fontsize=9.5, ncol=2 if n >= 2 else 1)
 
-    fig.text(0.058, 0.952, "铂金 99.95% 当日综合价走势（近 30 天）", fontsize=16, fontweight="bold",
+    fig.text(0.058, 0.952, "铂金 99.95% 当日最低价走势（近 30 天）", fontsize=16, fontweight="bold",
              color="#16283F", ha="left", va="center")
     fig.text(0.058, 0.902,
              f"展示窗口：{dates[0]} 至 {dates[-1]}（近 30 天共 {n} 条）｜ 累计 {len(all_rows)} 条，更早记录见 Excel"
@@ -562,7 +583,7 @@ SVG_FONT = ("'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Noto Sans CJK S
 
 
 def build_svg(rows: list[dict]) -> str:
-    """把给定窗口的记录画成内联 SVG：横轴日期、纵轴当日综合价，浅蓝为最低–最高区间。"""
+    """把给定窗口的记录画成内联 SVG：横轴日期、纵轴当日最低价，浅蓝为最高–最低区间。"""
     W, H, L, R, T, B = 1000, 410, 78, 48, 34, 66
     pw, ph = W - L - R, H - T - B
     n = len(rows)
@@ -570,10 +591,9 @@ def build_svg(rows: list[dict]) -> str:
         return f'<svg viewBox="0 0 {W} {H}" width="100%" xmlns="http://www.w3.org/2000/svg"></svg>'
     lows = [r["low"] for r in rows]
     highs = [r["high"] for r in rows]
-    comps = [r["comp"] for r in rows]
     dates = [r["date"] for r in rows]
 
-    vals = lows + highs + comps
+    vals = lows + highs
     vmin, vmax = min(vals), max(vals)
     span = vmax - vmin
     if span <= 0:
@@ -589,7 +609,7 @@ def build_svg(rows: list[dict]) -> str:
         return (L + pw / 2) if n == 1 else (L + i * pw / (n - 1))
 
     out = [f'<svg viewBox="0 0 {W} {H}" width="100%" preserveAspectRatio="xMidYMid meet" '
-           f'font-family="{SVG_FONT}" role="img" aria-label="铂金 99.95% 当日综合价走势图" '
+           f'font-family="{SVG_FONT}" role="img" aria-label="铂金 99.95% 当日最低价走势图" '
            f'xmlns="http://www.w3.org/2000/svg">']
 
     # 网格与 Y 轴刻度
@@ -617,27 +637,26 @@ def build_svg(rows: list[dict]) -> str:
         out.append(f'<rect x="{cx - 5:.1f}" y="{yh:.1f}" width="10" height="{max(yl - yh, 8):.1f}" '
                    f'rx="5" fill="#8FB3DE" opacity="0.55"/>')
 
-    # 综合价折线与数据点
+    # 最低价折线与数据点
     if n >= 2:
-        pts = " ".join(f"{X(i):.1f},{Y(comps[i]):.1f}" for i in range(n))
+        pts = " ".join(f"{X(i):.1f},{Y(lows[i]):.1f}" for i in range(n))
         out.append(f'<polyline points="{pts}" fill="none" stroke="#1F4E79" stroke-width="3" '
                    f'stroke-linejoin="round" stroke-linecap="round"/>')
     rad = 6 if n == 1 else (4.8 if n <= 30 else (3.2 if n <= 90 else 2.0))
     for i in range(n):
-        out.append(f'<circle cx="{X(i):.1f}" cy="{Y(comps[i]):.1f}" r="{rad}" fill="#FFFFFF" '
+        out.append(f'<circle cx="{X(i):.1f}" cy="{Y(lows[i]):.1f}" r="{rad}" fill="#FFFFFF" '
                    f'stroke="#1F4E79" stroke-width="{3 if n <= 60 else 2}"/>')
 
-    # 综合价数值标签
+    # 最低价数值标签
     label_idx = list(range(n)) if n <= 12 else [n - 1]
     for i in label_idx:
-        out.append(f'<text x="{X(i):.1f}" y="{Y(comps[i]) - 13:.1f}" text-anchor="middle" font-size="12.5" '
-                   f'font-weight="700" fill="#1F4E79">{comps[i]:.2f}</text>')
+        out.append(f'<text x="{X(i):.1f}" y="{Y(lows[i]) - 13:.1f}" text-anchor="middle" font-size="12.5" '
+                   f'font-weight="700" fill="#1F4E79">{lows[i]:.2f}</text>')
 
     # 单点 / 两点时标注最高、最低
     if n <= 2:
         if n == 1:
             out.append(f'<text x="{X(0) + 16:.1f}" y="{Y(highs[0]) + 4:.1f}" font-size="11.5" fill="#6B7A90">最高 {highs[0]:.2f}</text>')
-            out.append(f'<text x="{X(0) + 16:.1f}" y="{Y(lows[0]) + 4:.1f}" font-size="11.5" fill="#6B7A90">最低 {lows[0]:.2f}</text>')
         else:
             out.append(f'<text x="{X(0):.1f}" y="{Y(highs[0]) - 9:.1f}" font-size="11" fill="#6B7A90" text-anchor="middle">最高 {highs[0]:.2f}</text>')
             out.append(f'<text x="{X(0):.1f}" y="{Y(lows[0]) + 18:.1f}" font-size="11" fill="#6B7A90" text-anchor="middle">最低 {lows[0]:.2f}</text>')
@@ -746,7 +765,7 @@ JS = r"""
   "use strict";
   var DATA = JSON.parse(document.getElementById("price-data").textContent || "[]");
   var $ = function (id) { return document.getElementById(id); };
-  var CSV_HEAD = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)", "较前日涨跌", "记录时间"];
+  var CSV_HEAD = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)", "较前日涨跌(最低价)", "记录时间"];
   var currentWindow = "30";
 
   function parseDate(s) { var p = s.split("-"); return Date.UTC(+p[0], +p[1] - 1, +p[2]); }
@@ -903,19 +922,19 @@ def export_html(all_rows: list[dict], now: str, pages_copy: bool = False) -> Non
 
     cards = f"""<section class="cards">
   <div class="card main">
-    <div class="label">当日综合价</div>
-    <div class="value">{last['comp']:.2f}<small>元/克</small></div>
-    <span class="delta {delta_cls}">较前日 {delta_txt}</span>
-  </div>
-  <div class="card">
-    <div class="label">当日最低</div>
+    <div class="label">当日最低价</div>
     <div class="value">{last['low']:.2f}<small>元/克</small></div>
-    <div class="note">当日报价区间下沿</div>
+    <span class="delta {delta_cls}">较前日 {delta_txt}</span>
   </div>
   <div class="card">
     <div class="label">当日最高</div>
     <div class="value">{last['high']:.2f}<small>元/克</small></div>
     <div class="note">当日报价区间上沿</div>
+  </div>
+  <div class="card">
+    <div class="label">当日综合价</div>
+    <div class="value">{last['comp']:.2f}<small>元/克</small></div>
+    <div class="note">页面「今综合价」，仅作参考</div>
   </div>
   <div class="card">
     <div class="label">累计记录</div>
@@ -926,11 +945,11 @@ def export_html(all_rows: list[dict], now: str, pages_copy: bool = False) -> Non
 
     chart_panel = f"""<section class="panel">
   <div class="panel-head">
-    <h2>当日综合价走势</h2>
+    <h2>当日最低价走势</h2>
     {seg}
   </div>
   <p class="hint" id="winInfo">{win_info}</p>
-  <p class="hint">横轴：日期 ｜ 纵轴：当日综合价（元/克） ｜ {band_hint} ｜ 趋势图最多展示最近 30 天，更早记录见下方表格与 Excel</p>
+  <p class="hint">横轴：日期 ｜ 纵轴：当日最低价（元/克） ｜ {band_hint} ｜ 趋势图最多展示最近 30 天，更早记录见下方表格与 Excel</p>
   <div class="chart">
 {''.join(views_html)}
   </div>
@@ -960,17 +979,17 @@ def export_html(all_rows: list[dict], now: str, pages_copy: bool = False) -> Non
         c, t = _change_meta(r["change"])
         cls = ' class="latest"' if r is last else (
             ' class="old"' if _parse_ymd(r["date"]) < latest_cutoff else "")
-        trs.append(f'<tr{cls}><td>{r["date"]}</td><td>{r["low"]:.2f}</td><td>{r["high"]:.2f}</td>'
-                   f'<td><strong>{r["comp"]:.2f}</strong></td><td class="{c}">{t}</td><td>{r["fetched_at"]}</td></tr>')
+        trs.append(f'<tr{cls}><td>{r["date"]}</td><td><strong>{r["low"]:.2f}</strong></td><td>{r["high"]:.2f}</td>'
+                   f'<td>{r["comp"]:.2f}</td><td class="{c}">{t}</td><td>{r["fetched_at"]}</td></tr>')
 
     old_count = sum(1 for r in all_rows if _parse_ymd(r["date"]) < latest_cutoff)
     old_note = f"，其中 {old_count} 条超过 30 天（灰字显示，只在表格与导出里）" if old_count else ""
     table_panel = f"""<section class="panel">
   <h2>历史记录</h2>
-  <p class="hint">按日期倒序 ｜ 共 {n} 条（全部历史{old_note}）｜ 最新记录在最上方并高亮</p>
+  <p class="hint">按日期倒序 ｜ 共 {n} 条（全部历史{old_note}）｜ 最新记录在最上方并高亮 ｜ 加深列为每日主口径「最低价格」</p>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>日期</th><th>最低价格(元/克)</th><th>最高价格(元/克)</th><th>当日综合价(元/克)</th><th>较前日涨跌</th><th>记录时间</th></tr></thead>
+      <thead><tr><th>日期</th><th>最低价格(元/克)</th><th>最高价格(元/克)</th><th>当日综合价(元/克)</th><th>较前日涨跌(最低价)</th><th>记录时间</th></tr></thead>
       <tbody>
         {''.join(trs)}
       </tbody>
@@ -979,7 +998,7 @@ def export_html(all_rows: list[dict], now: str, pages_copy: bool = False) -> Non
 </section>"""
 
     footer = """<footer>
-  <p>数据来源：金属资讯网（www.i001.com）首页「贵金属」报价表，口径为「铂金 元/克」分组下 99.95% 报价；当日综合价取页面「今综合价」字段。</p>
+  <p>数据来源：金属资讯网（www.i001.com）首页「贵金属」报价表，口径为「铂金 元/克」分组下 99.95% 报价；每日主口径取「最低价格」，「较前日涨跌」为最低价较前一日最低价；当日综合价为页面「今综合价」字段，仅作参考。</p>
   <p>本页由本地脚本 platinum_scraper.py 自动生成，每次抓取后刷新。报价仅供参考，不构成投资建议。</p>
 </footer>"""
 
@@ -1240,6 +1259,49 @@ def publish_via_api(date_str: str) -> tuple[bool, str]:
         return False, f"API 上传异常：{type(e).__name__}: {e}"
 
 
+def push_files_via_api(rel_paths: list[str], message: str) -> tuple[bool, str]:
+    """把指定文件（脚本/说明/数据等任意仓库文件）经 GitHub API 一次提交到 main。
+    用于本机 git 直连不通时发布代码改动；非强推，远端已变化则放弃。"""
+    try:
+        token = _github_token()
+        if not token:
+            return False, "无可用 GitHub 凭据（git credential 未登录）"
+        slug = _repo_slug()
+        if not slug:
+            return False, "origin 不是 GitHub 仓库"
+        root = API_ROOT.format(owner=slug[0], repo=slug[1])
+        ref = _api("GET", root + "/git/ref/heads/main", token)
+        head = ref["object"]["sha"]
+        base_tree = _api("GET", root + f"/git/commits/{head}", token)["tree"]["sha"]
+        tree = []
+        for rel in rel_paths:
+            fp = BASE_DIR / rel
+            if not fp.exists():
+                return False, f"文件不存在：{rel}"
+            blob = _api("POST", root + "/git/blobs", token,
+                        {"content": base64.b64encode(fp.read_bytes()).decode("ascii"), "encoding": "base64"})
+            tree.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+        new_tree = _api("POST", root + "/git/trees", token, {"base_tree": base_tree, "tree": tree})
+        commit = _api("POST", root + "/git/commits", token,
+                      {"message": message, "tree": new_tree["sha"], "parents": [head]})
+        try:
+            _api("PATCH", root + "/git/refs/heads/main", token, {"sha": commit["sha"], "force": False})
+        except HTTPError as e:
+            if e.code == 422:
+                return False, "远端 main 已变化，本次不覆盖"
+            raise
+        return True, f"已通过 GitHub API 提交 {commit['sha'][:7]} 到 main"
+    except HTTPError as e:
+        detail = ""
+        try:
+            detail = json.loads(e.read().decode("utf-8")).get("message", "")
+        except Exception:  # noqa: BLE001
+            pass
+        return False, f"GitHub API {e.code}：{detail or e.reason}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"API 上传异常：{type(e).__name__}: {e}"
+
+
 # --------------------------------------------------------------------------- #
 # 主流程
 # --------------------------------------------------------------------------- #
@@ -1318,7 +1380,11 @@ def main(argv: list[str] | None = None) -> int:
             }
             records[date_str] = rec
             rows = [records[k] for k in sorted(records)]
-            save_records(rows)
+
+        # 主口径 = 最低价：逐行重算「较前日涨跌」，并回写 CSV（同时把表头更新为新版）
+        apply_primary_change(rows)
+        save_records(rows)
+        rec = rows[-1]
 
         stage = "生成 Excel"
         export_excel(rows, now)
@@ -1343,15 +1409,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.pages or args.push:
         updated.append(INDEX_PATH.name)
     if args.rebuild:
-        log(f"OK rebuild 累计{len(rows)}条 最新{rec['date']} 综合{rec['comp']:.2f}")
+        log(f"OK rebuild 累计{len(rows)}条 最新{rec['date']} 最低{rec['low']:.2f} 涨跌{rec['change']}")
         print(f"[已重建] 数据目录：{BASE_DIR}；累计 {len(rows)} 条（{rows[0]['date']} 至 {rec['date']}）")
     else:
         tail = "（覆盖同日旧记录）" if replaced else ""
         log(f"OK {rec['date']} 最低{rec['low']:.2f} 最高{rec['high']:.2f} 综合{rec['comp']:.2f} "
             f"涨跌{rec['change']} 累计{len(rows)}条{tail}")
         print(f"[成功] {rec['date']} 铂金 99.95%：最低 {rec['low']:.2f} / 最高 {rec['high']:.2f} / "
-              f"当日综合价 {rec['comp']:.2f} 元/克（较前日 {rec['change']}）{tail}")
+              f"当日综合价 {rec['comp']:.2f} 元/克（最低价较前日 {rec['change']}）{tail}")
         print(f"累计记录：{len(rows)} 条（{rows[0]['date']} 至 {rows[-1]['date']}）")
+    print("主口径：每日最低价")
     print("数据目录：" + str(BASE_DIR))
     print("已更新：" + "、".join(updated))
     if args.push:
