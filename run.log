@@ -34,4 +34,19 @@
 [2026-12-29 14:07:21] OK rebuild 累计7条 最新2026-12-29 综合343.00
 [2026-12-29 14:07:21] PUSH SKIP 仓库今日已由云端更新，无需重复推送
 [2026-12-29 14:11:16] OK rebuild 累计7条 最新2026-12-29 最低344.00 涨跌+2.5
-[2026-12-29 14:21:52] OK 2026-12-29 最低344.00 最高346.00 综合343.00 涨跌+2.5 累计7条（覆盖同日旧记录）
+[2026-12-30 13:01:19] SYNC-FAILED git fetch 失败：连接超时
+[2026-12-30 13:01:19] SYNC-FALLBACK 已用 GitHub API 取回仓库 CSV 作为基线，生成后改走 API 直传
+[2026-12-30 13:01:20] FAILED [生成 PNG 趋势图] ModuleNotFoundError: No module named 'matplotlib'
+[2026-12-30 13:01:20]   Traceback (most recent call last):
+    File "D:\铂金价格监测\platinum_scraper.py", line 1392, in main
+      export_png(rows, now)
+      ~~~~~~~~~~^^^^^^^^^^^
+    File "D:\铂金价格监测\platinum_scraper.py", line 473, in export_png
+      plt = _setup_matplotlib()
+    File "D:\铂金价格监测\platinum_scraper.py", line 438, in _setup_matplotlib
+      import matplotlib
+  ModuleNotFoundError: No module named 'matplotlib'
+  
+[2026-12-30 13:03:56] SYNC-FAILED git fetch 失败：连接超时
+[2026-12-30 13:03:56] SYNC-FALLBACK 已用 GitHub API 取回仓库 CSV 作为基线，生成后改走 API 直传
+[2026-12-30 13:04:00] OK 2026-12-30 最低338.50 最高343.50 综合348.00 涨跌-5.5 累计8条
