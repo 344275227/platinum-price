@@ -17,11 +17,15 @@
   run.log                 运行日志
 
 用法：
-  python platinum_scraper.py [--data-dir 目录] [--rebuild] [--pages] [--push]
+  python platinum_scraper.py [--data-dir 目录] [--rebuild] [--pages] [--push] [--force]
   --rebuild  不联网抓取，只用已有 CSV 重新生成导出文件（调样式/测试时用）
   --pages    额外输出一份 index.html（内容同看板，供 GitHub Pages 等静态托管）
   --push     本机定时任务用：先同步 origin/main 数据，抓取成功生成全部文件后提交并推送；
              抓取失败不推送，当日以仓库数据为准
+  --force    手动调试用：绕过法定工作日判断，周末/节假日也强制抓取
+
+法定工作日：--push / --pages 为定时模式，遇到周末或国务院公布的法定节假日（CN_HOLIDAYS）
+           自动跳过（退出码 0，不抓取、不推送、保留旧数据）；普通手动运行不受限制。
 
 数据目录优先级：--data-dir > 环境变量 PT_DATA_DIR > 脚本所在目录（若已有记录 CSV）> ~/Documents/铂金价格监测
 退出码：0 成功；1 失败（抓取/解析失败时不写入任何数据，保留原有记录与文件）
@@ -63,6 +67,30 @@ CHART_WINDOWS = (7, 15, 30)  # 看板可选窗口
 
 PRIMARY_KEY = "low"           # 每日主口径：最低价
 PRIMARY_LABEL = "最低价"
+
+# 法定节假日（国务院办公厅放假安排通知；2026 年版 2025-11-04 发布，2027 年版 2026-11-05 发布）
+# 报价源只在法定工作日更新：定时任务（--push / --pages）遇到周末或下列节假日自动跳过，不抓取、不推送。
+# 每年 11 月国务院公布下一年安排后，在此追加对应年份即可；未收录年份按「周一至周五」常规处理。
+CN_HOLIDAYS: dict[int, list[tuple[str, str, str]]] = {
+    2026: [
+        ("2026-01-01", "2026-01-03", "元旦"),
+        ("2026-02-15", "2026-02-23", "春节"),
+        ("2026-04-04", "2026-04-06", "清明节"),
+        ("2026-05-01", "2026-05-05", "劳动节"),
+        ("2026-06-19", "2026-06-21", "端午节"),
+        ("2026-09-25", "2026-09-27", "中秋节"),
+        ("2026-10-01", "2026-10-07", "国庆节"),
+    ],
+    2027: [
+        ("2027-01-01", "2027-01-03", "元旦"),
+        ("2027-02-05", "2027-02-13", "春节"),
+        ("2027-04-03", "2027-04-05", "清明节"),
+        ("2027-05-01", "2027-05-05", "劳动节"),
+        ("2027-06-09", "2027-06-09", "端午节"),
+        ("2027-09-15", "2027-09-15", "中秋节"),
+        ("2027-10-01", "2027-10-07", "国庆节"),
+    ],
+}
 CSV_FIELDS = ["日期", "最低价格(元/克)", "最高价格(元/克)", "当日综合价(元/克)",
               "较前日涨跌(最低价)", "记录时间"]
 CHANGE_HEADER_ALIASES = ("较前日涨跌(最低价)", "较前日涨跌")
@@ -112,6 +140,33 @@ def log(msg: str) -> None:
             f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}\n")
     except OSError:
         pass
+
+
+# --------------------------------------------------------------------------- #
+# 法定工作日判断（定时任务遇到周末/法定节假日自动跳过）
+# --------------------------------------------------------------------------- #
+WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def holiday_name(d: date) -> str | None:
+    """d 落在法定节假日放假区间内则返回节日名称，否则 None。"""
+    iso = d.isoformat()
+    for start, end, name in CN_HOLIDAYS.get(d.year, []):
+        if start <= iso <= end:
+            return name
+    return None
+
+
+def workday_check(d: date) -> tuple[bool, str]:
+    """按法定工作日口径判断 d 是否应执行抓取。返回 (是否执行, 原因说明)。"""
+    if d.weekday() >= 5:
+        return False, f"{WEEKDAY_CN[d.weekday()]}，周末非报价日"
+    name = holiday_name(d)
+    if name:
+        return False, f"{name}假期，非法定工作日"
+    if d.year not in CN_HOLIDAYS:
+        return True, f"未收录 {d.year} 年放假安排，按周一至周五常规工作日处理"
+    return True, "法定工作日"
 
 
 # --------------------------------------------------------------------------- #
@@ -1318,11 +1373,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pages", action="store_true", help="额外生成 index.html 副本（供 GitHub Pages 等静态托管）")
     parser.add_argument("--push", action="store_true",
                         help="抓取前同步 origin/main，成功后提交并推送到仓库；失败不推送（当日以仓库数据为准）")
+    parser.add_argument("--force", action="store_true",
+                        help="绕过法定工作日判断（周末/节假日也强制抓取，仅手动调试用）")
     args = parser.parse_args(argv)
     configure(resolve_base_dir(args.data_dir))
 
     started = datetime.now()
     now = started.strftime("%Y-%m-%d %H:%M")
+
+    # 法定工作日守卫：定时任务（--push 本机 / --pages 云端）在周末与法定节假日直接跳过，不抓取、不推送、保留旧数据
+    if (args.push or args.pages) and not args.rebuild and not args.force:
+        should_run, why = workday_check(started.date())
+        if not should_run:
+            day_txt = f"{started.date().isoformat()} {WEEKDAY_CN[started.weekday()]}"
+            log(f"SKIP 今日（{day_txt}）{why}，跳过抓取与推送，保留现有数据")
+            print(f"[跳过] 今日（{day_txt}）{why}，不抓取、不推送，保留现有数据。")
+            return 0
+
     push_ready = True
     push_note = ""
     skip_push = False
